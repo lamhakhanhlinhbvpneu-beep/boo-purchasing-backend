@@ -1,0 +1,414 @@
+// =====================================================================
+// BOO Fashion – Module Quản lý Mua hàng
+// Lược đồ cơ sở dữ liệu (PostgreSQL) – xây dựng từ sơ đồ lớp Hình 3.23–3.26
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------
+// Kiểu liệt kê trạng thái (Bảng 3.38)
+// Tên hằng viết không dấu để dùng trong mã; giá trị lưu trong CSDL là
+// chuỗi tiếng Việt khai báo bằng @map.
+// ---------------------------------------------------------------------
+
+enum PRStatus {
+  NHAP        @map("Nháp")
+  DA_GUI      @map("Đã gửi")
+  DA_TONG_HOP @map("Đã tổng hợp")
+  DANG_XU_LY  @map("Đang xử lý mua hàng")
+  DA_HOAN_TAT @map("Đã hoàn tất")
+}
+
+enum SupplierStatus {
+  DANG_HOAT_DONG  @map("Đang hoạt động")
+  NGUNG_HOAT_DONG @map("Ngừng hoạt động")
+}
+
+enum RFQStatus {
+  NHAP   @map("Nháp")
+  DA_GUI @map("Đã gửi")
+  DA_HUY @map("Đã hủy")
+}
+
+enum ProposalStatus {
+  NHAP           @map("Nháp")
+  CHO_PHE_DUYET  @map("Chờ phê duyệt")
+  CAN_DIEU_CHINH @map("Cần điều chỉnh")
+  DUOC_PHE_DUYET @map("Được phê duyệt")
+  DA_TAO_PO      @map("Đã tạo PO")
+  DA_HUY         @map("Đã hủy")
+}
+
+enum POStatus {
+  DA_TAO        @map("Đã tạo")
+  DA_GUI_NCC    @map("Đã gửi NCC")
+  NHAN_MOT_PHAN @map("Nhận một phần")
+  HOAN_TAT      @map("Hoàn tất")
+  DA_HUY        @map("Đã hủy")
+}
+
+enum GRStatus {
+  CHO_KIEM_TRA @map("Chờ kiểm tra")
+  DA_KIEM_TRA  @map("Đã kiểm tra")
+}
+
+enum UserRole {
+  BO_PHAN_YEU_CAU @map("Bộ phận yêu cầu")
+  NV_MUA_HANG     @map("Nhân viên Mua hàng")
+  QUAN_LY         @map("Quản lý")
+  NV_KHO_VAN      @map("Nhân viên Kho vận")
+}
+
+// ---------------------------------------------------------------------
+// Danh mục dùng chung của lõi ERP (bản tối giản để module chạy độc lập)
+// ---------------------------------------------------------------------
+
+model Department {
+  id       Int               @id @default(autoincrement())
+  code     String            @unique @db.VarChar(20)
+  name     String            @db.VarChar(100)
+  users    User[]
+  requests PurchaseRequest[]
+}
+
+model User {
+  id           Int        @id @default(autoincrement())
+  username     String     @unique @db.VarChar(50)
+  passwordHash String     @db.VarChar(255)
+  fullName     String     @db.VarChar(100)
+  email        String?    @db.VarChar(100)
+  role         UserRole
+  departmentId Int
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  createdPRs        PurchaseRequest[]   @relation("PRCreatedBy")
+  createdRFQs       RFQ[]               @relation("RFQCreatedBy")
+  createdQuotations Quotation[]         @relation("QuotationCreatedBy")
+  selections        SupplierSelection[] @relation("SelectedBy")
+  createdProposals  PurchaseProposal[]  @relation("ProposalCreatedBy")
+  createdPOs        PurchaseOrder[]     @relation("POCreatedBy")
+  createdGRs        GoodsReceipt[]      @relation("GRCreatedBy")
+  statusChanges     StatusHistory[]     @relation("ChangedBy")
+}
+
+model Unit {
+  id    Int    @id @default(autoincrement())
+  code  String @unique @db.VarChar(20)
+  name  String @db.VarChar(50)
+  items Item[]
+}
+
+model Item {
+  id      Int      @id @default(autoincrement())
+  code    String   @unique @db.VarChar(30)
+  name    String   @db.VarChar(200)
+  unitId  Int
+  unit    Unit     @relation(fields: [unitId], references: [id])
+  prLines PRLine[]
+}
+
+model Warehouse {
+  id       Int            @id @default(autoincrement())
+  code     String         @unique @db.VarChar(20)
+  name     String         @db.VarChar(100)
+  receipts GoodsReceipt[]
+}
+
+// ---------------------------------------------------------------------
+// Nhóm nhu cầu: PR
+// ---------------------------------------------------------------------
+
+model PurchaseRequest {
+  id           Int        @id @default(autoincrement())
+  code         String     @unique @db.VarChar(20)
+  departmentId Int
+  neededDate   DateTime?  @db.Date
+  reason       String?    @db.VarChar(500)
+  status       PRStatus   @default(NHAP)
+  createdById  Int
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  department   Department @relation(fields: [departmentId], references: [id])
+  createdBy    User       @relation("PRCreatedBy", fields: [createdById], references: [id])
+
+  lines   PRLine[]
+  history StatusHistory[]
+}
+
+model PRLine {
+  id       Int             @id @default(autoincrement())
+  prId     Int
+  lineNo   Int
+  itemId   Int
+  quantity Decimal         @db.Decimal(18, 3)
+  unit     String          @db.VarChar(50)
+  note     String?         @db.VarChar(255)
+  pr       PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Cascade)
+  item     Item            @relation(fields: [itemId], references: [id])
+  rfqLines RFQLine[]
+
+  @@unique([prId, lineNo])
+}
+
+// ---------------------------------------------------------------------
+// Nhóm NCC, RFQ và báo giá
+// ---------------------------------------------------------------------
+
+model Supplier {
+  id            Int            @id @default(autoincrement())
+  code          String         @unique @db.VarChar(20)
+  name          String         @db.VarChar(200)
+  taxCode       String?        @unique @db.VarChar(20)
+  address       String?        @db.VarChar(300)
+  contactPerson String?        @db.VarChar(100)
+  phone         String?        @db.VarChar(20)
+  email         String?        @db.VarChar(100)
+  status        SupplierStatus @default(DANG_HOAT_DONG)
+  createdAt     DateTime       @default(now())
+
+  rfqs      RFQSupplier[]
+  proposals PurchaseProposal[]
+}
+
+model RFQ {
+  id               Int       @id @default(autoincrement())
+  code             String    @unique @db.VarChar(20)
+  responseDeadline DateTime? @db.Date
+  note             String?   @db.VarChar(500)
+  status           RFQStatus @default(NHAP)
+  createdById      Int
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  createdBy        User      @relation("RFQCreatedBy", fields: [createdById], references: [id])
+
+  lines     RFQLine[]
+  suppliers RFQSupplier[]
+  history   StatusHistory[]
+}
+
+model RFQLine {
+  id             Int                @id @default(autoincrement())
+  rfqId          Int
+  lineNo         Int
+  prLineId       Int
+  quantity       Decimal            @db.Decimal(18, 3)
+  rfq            RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  prLine         PRLine             @relation(fields: [prLineId], references: [id])
+  quotationLines QuotationLine[]
+  selection      SupplierSelection?
+
+  @@unique([rfqId, lineNo])
+}
+
+// Lớp kết hợp RFQ – Supplier
+model RFQSupplier {
+  id         Int        @id @default(autoincrement())
+  rfqId      Int
+  supplierId Int
+  sentAt     DateTime?
+  rfq        RFQ        @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplier   Supplier   @relation(fields: [supplierId], references: [id])
+  quotation  Quotation?
+
+  @@unique([rfqId, supplierId])
+}
+
+model Quotation {
+  id            Int             @id @default(autoincrement())
+  code          String          @unique @db.VarChar(20)
+  rfqSupplierId Int             @unique
+  supplierRefNo String?         @db.VarChar(50)
+  receivedDate  DateTime        @db.Date
+  leadTimeDays  Int?
+  paymentTerms  String?         @db.VarChar(200)
+  totalAmount   Decimal         @default(0) @db.Decimal(18, 2)
+  isSelected    Boolean         @default(false)
+  createdById   Int
+  createdAt     DateTime        @default(now())
+  rfqSupplier   RFQSupplier     @relation(fields: [rfqSupplierId], references: [id])
+  createdBy     User            @relation("QuotationCreatedBy", fields: [createdById], references: [id])
+  lines         QuotationLine[]
+}
+
+model QuotationLine {
+  id          Int                 @id @default(autoincrement())
+  quotationId Int
+  rfqLineId   Int
+  unitPrice   Decimal?            @db.Decimal(18, 2)
+  amount      Decimal?            @db.Decimal(18, 2)
+  noQuote     Boolean             @default(false)
+  quotation   Quotation           @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  rfqLine     RFQLine             @relation(fields: [rfqLineId], references: [id])
+  selections  SupplierSelection[]
+
+  @@unique([quotationId, rfqLineId])
+}
+
+// Kết quả chọn NCC: mỗi dòng RFQ có tối đa một lựa chọn
+model SupplierSelection {
+  id              Int            @id @default(autoincrement())
+  rfqLineId       Int            @unique
+  quotationLineId Int
+  reason          String?        @db.VarChar(500)
+  selectedById    Int
+  selectedAt      DateTime       @default(now())
+  rfqLine         RFQLine        @relation(fields: [rfqLineId], references: [id])
+  quotationLine   QuotationLine  @relation(fields: [quotationLineId], references: [id])
+  selectedBy      User           @relation("SelectedBy", fields: [selectedById], references: [id])
+  proposalLines   ProposalLine[]
+}
+
+// ---------------------------------------------------------------------
+// Nhóm đề xuất và PO
+// ---------------------------------------------------------------------
+
+model PurchaseProposal {
+  id          Int            @id @default(autoincrement())
+  code        String         @unique @db.VarChar(20)
+  supplierId  Int
+  totalAmount Decimal        @default(0) @db.Decimal(18, 2)
+  submitCount Int            @default(0)
+  note        String?        @db.VarChar(500)
+  status      ProposalStatus @default(NHAP)
+  createdById Int
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+  createdBy   User           @relation("ProposalCreatedBy", fields: [createdById], references: [id])
+
+  lines         ProposalLine[]
+  purchaseOrder PurchaseOrder?
+  history       StatusHistory[]
+}
+
+model ProposalLine {
+  id          Int               @id @default(autoincrement())
+  proposalId  Int
+  selectionId Int
+  quantity    Decimal           @db.Decimal(18, 3)
+  unitPrice   Decimal           @db.Decimal(18, 2)
+  amount      Decimal           @db.Decimal(18, 2)
+  proposal    PurchaseProposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  selection   SupplierSelection @relation(fields: [selectionId], references: [id])
+  poLine      POLine?
+}
+
+model PurchaseOrder {
+  id                   Int              @id @default(autoincrement())
+  code                 String           @unique @db.VarChar(20)
+  proposalId           Int              @unique
+  expectedDeliveryDate DateTime         @db.Date
+  deliveryAddress      String           @db.VarChar(300)
+  paymentTerms         String?          @db.VarChar(200)
+  totalAmount          Decimal          @default(0) @db.Decimal(18, 2)
+  sentAt               DateTime?
+  sendMethod           String?          @db.VarChar(50)
+  additionalTerms      String?          @db.VarChar(500)
+  note                 String?          @db.VarChar(500)
+  status               POStatus         @default(DA_TAO)
+  createdById          Int
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  proposal             PurchaseProposal @relation(fields: [proposalId], references: [id])
+  createdBy            User             @relation("POCreatedBy", fields: [createdById], references: [id])
+
+  lines    POLine[]
+  receipts GoodsReceipt[]
+  history  StatusHistory[]
+}
+
+model POLine {
+  id             Int           @id @default(autoincrement())
+  poId           Int
+  proposalLineId Int           @unique
+  orderedQty     Decimal       @db.Decimal(18, 3)
+  unitPrice      Decimal       @db.Decimal(18, 2)
+  amount         Decimal       @db.Decimal(18, 2)
+  receivedQty    Decimal       @default(0) @db.Decimal(18, 3)
+  po             PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  proposalLine   ProposalLine  @relation(fields: [proposalLineId], references: [id])
+  grLines        GRLine[]
+}
+
+// ---------------------------------------------------------------------
+// Nhóm nhận hàng và lịch sử trạng thái
+// ---------------------------------------------------------------------
+
+model GoodsReceipt {
+  id             Int           @id @default(autoincrement())
+  code           String        @unique @db.VarChar(20)
+  poId           Int
+  receivedDate   DateTime      @db.Date
+  deliveryNoteNo String?       @db.VarChar(50)
+  warehouseId    Int
+  note           String?       @db.VarChar(500)
+  status         GRStatus      @default(CHO_KIEM_TRA)
+  createdById    Int
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  po             PurchaseOrder @relation(fields: [poId], references: [id])
+  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
+  createdBy      User          @relation("GRCreatedBy", fields: [createdById], references: [id])
+
+  lines   GRLine[]
+  history StatusHistory[]
+}
+
+model GRLine {
+  id           Int           @id @default(autoincrement())
+  grId         Int
+  poLineId     Int
+  deliveredQty Decimal       @db.Decimal(18, 3)
+  acceptedQty  Decimal?      @db.Decimal(18, 3)
+  rejectedQty  Decimal?      @db.Decimal(18, 3)
+  gr           GoodsReceipt  @relation(fields: [grId], references: [id], onDelete: Cascade)
+  poLine       POLine        @relation(fields: [poLineId], references: [id])
+  rejectedItem RejectedItem?
+
+  @@unique([grId, poLineId])
+}
+
+model RejectedItem {
+  id        Int      @id @default(autoincrement())
+  grLineId  Int      @unique
+  quantity  Decimal  @db.Decimal(18, 3)
+  reason    String   @db.VarChar(500)
+  note      String?  @db.VarChar(500)
+  createdAt DateTime @default(now())
+  grLine    GRLine   @relation(fields: [grLineId], references: [id], onDelete: Cascade)
+}
+
+// Lịch sử trạng thái: mỗi bản ghi thuộc đúng một chứng từ (một trong năm
+// cột khóa ngoại có giá trị) – ràng buộc CHECK bổ sung trong migration.
+model StatusHistory {
+  id          Int      @id @default(autoincrement())
+  prId        Int?
+  rfqId       Int?
+  proposalId  Int?
+  poId        Int?
+  grId        Int?
+  fromStatus  String?  @db.VarChar(50)
+  toStatus    String   @db.VarChar(50)
+  changedById Int
+  changedAt   DateTime @default(now())
+  reason      String?  @db.VarChar(500)
+
+  pr        PurchaseRequest?  @relation(fields: [prId], references: [id], onDelete: Cascade)
+  rfq       RFQ?              @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  proposal  PurchaseProposal? @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  po        PurchaseOrder?    @relation(fields: [poId], references: [id], onDelete: Cascade)
+  gr        GoodsReceipt?     @relation(fields: [grId], references: [id], onDelete: Cascade)
+  changedBy User              @relation("ChangedBy", fields: [changedById], references: [id])
+
+  @@index([prId])
+  @@index([rfqId])
+  @@index([proposalId])
+  @@index([poId])
+  @@index([grId])
+}

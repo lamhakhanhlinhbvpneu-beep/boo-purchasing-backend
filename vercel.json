@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/index.js": { "includeFiles": "node_modules/.prisma/client/**" }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "crons": [{ "path": "/api/health", "schedule": "0 20 * * *" }]
+}
