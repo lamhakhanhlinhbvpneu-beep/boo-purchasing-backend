@@ -11,14 +11,17 @@ const LINE_INC = { poLine: { include: { proposalLine: { include: { selection: { 
 const itemOf = (poLine) => poLine.proposalLine.selection.rfqLine.prLine.item.code;
 const INC = { po: { include: { proposal: { include: { supplier: true } } } }, warehouse: true, createdBy: true, lines: { include: LINE_INC, orderBy: { id: "asc" } } };
 
-// Số lượng đạt đã ghi nhận trước phiếu này (để hiển thị "Đã nhận trước")
-async function acceptedBefore(gr) {
-  const prev = await prisma.gRLine.findMany({ where: { poLineId: { in: gr.lines.map((l) => l.poLineId) }, gr: { status: "DA_KIEM_TRA", createdAt: { lt: gr.createdAt } } } });
-  const m = {}; for (const l of prev) m[l.poLineId] = (m[l.poLineId] || 0) + (num(l.acceptedQty) || 0);
-  return m;
+// Số lượng đạt đã ghi nhận trước phiếu này (để hiển thị "Đã nhận trước"); tính gộp cho cả danh sách
+async function acceptedBeforeMany(grs) {
+  const lineIds = [...new Set(grs.flatMap((g) => g.lines.map((l) => l.poLineId)))];
+  const prev = await prisma.gRLine.findMany({ where: { poLineId: { in: lineIds }, gr: { status: "DA_KIEM_TRA" } }, include: { gr: { select: { createdAt: true } } } });
+  return (g) => {
+    const m = {};
+    for (const l of prev) if (l.gr.createdAt < g.createdAt) m[l.poLineId] = (m[l.poLineId] || 0) + (num(l.acceptedQty) || 0);
+    return m;
+  };
 }
-async function grOut(g) {
-  const before = await acceptedBefore(g);
+function grOut(g, before) {
   return {
     code: g.code, po: g.po.code, supplier: g.po.proposal.supplier.code, receivedAt: fmtDate(g.receivedDate), warehouse: g.warehouse.name,
     deliveryRef: g.deliveryNoteNo || "", note: g.note || "", status: label("GRStatus", g.status), creator: g.createdBy.fullName,
@@ -29,7 +32,8 @@ async function grOut(g) {
 
 router.get("/grs", KHO, wrap(async (req, res) => {
   const list = await prisma.goodsReceipt.findMany({ include: INC, orderBy: { code: "desc" } });
-  res.json(await Promise.all(list.map(grOut)));
+  const before = await acceptedBeforeMany(list);
+  res.json(list.map((g) => grOut(g, before(g))));
 }));
 
 // Số còn phải nhận của từng dòng PO (trừ phần đang chờ kiểm tra ở phiếu khác)
@@ -48,13 +52,13 @@ router.get("/grs/prefill", KHO, wrap(async (req, res) => {
   let gr = null;
   if (req.query.gr) gr = await prisma.goodsReceipt.findUnique({ where: { code: String(req.query.gr) }, include: INC });
   res.json({ po: po.code, status: label("POStatus", po.status), supplier: po.proposal.supplier.code, location: (po.deliveryAddress || "").split(" – ")[0],
-    rows: await remaining(po.id, gr?.id), gr: gr ? await grOut(gr) : null });
+    rows: await remaining(po.id, gr?.id), gr: gr ? grOut(gr, (await acceptedBeforeMany([gr]))(gr)) : null });
 }));
 
 router.get("/grs/:code", KHO, wrap(async (req, res) => {
   const g = await prisma.goodsReceipt.findUnique({ where: { code: req.params.code }, include: { ...INC, history: { include: { changedBy: true }, orderBy: { changedAt: "desc" } } } });
   if (!g) throw notFound();
-  res.json({ ...(await grOut(g)), history: g.history.map(histOut) });
+  res.json({ ...grOut(g, (await acceptedBeforeMany([g]))(g)), history: g.history.map(histOut) });
 }));
 
 async function grFields(b, po, exceptGrId) {

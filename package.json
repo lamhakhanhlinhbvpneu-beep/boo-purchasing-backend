@@ -10,7 +10,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:generate": "prisma generate",
     "db:status": "prisma migrate status",
-    "db:seed": "node prisma/seed.js",
+    "db:seed": "node prisma/seed-full.js",
     "db:studio": "prisma studio"
   },
   "dependencies": {
