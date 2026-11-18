@@ -10,7 +10,7 @@ const SECRET = () => {
   if (!process.env.JWT_SECRET) throw new AppError(500, "Máy chủ chưa cấu hình JWT_SECRET");
   return process.env.JWT_SECRET;
 };
-const TTL = "30m";
+const TTL = process.env.TOKEN_TTL || "30m";
 const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, SECRET(), { expiresIn: TTL });
 
 const userOut = (u) => ({ id: u.id, username: u.username, fullName: u.fullName, email: u.email, role: label("UserRole", u.role), roleKey: u.role, department: u.department?.name ?? "" });

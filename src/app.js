@@ -7,6 +7,9 @@ const { login, requireAuth, me } = require("./auth");
 const { AppError } = require("./util");
 
 const app = express();
+// Dữ liệu nghiệp vụ và mã phiên thay đổi liên tục: không cho trình duyệt hay CDN lưu tạm phản hồi API
+app.set("etag", false);
+app.use((req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
 const origins = (process.env.CORS_ORIGIN || "*").split(",").map((s) => s.trim());
 app.use(cors({ origin: origins.includes("*") ? "*" : origins, exposedHeaders: ["x-new-token"] }));
 app.use(express.json({ limit: "1mb" }));
