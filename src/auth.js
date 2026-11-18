@@ -27,8 +27,12 @@ const requireAuth = (...roles) => wrap(async (req, res, next) => {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   if (!token) throw new AppError(401, "Vui lòng đăng nhập");
+  const secret = SECRET();
   let payload;
-  try { payload = jwt.verify(token, SECRET()); } catch { throw new AppError(401, "Phiên làm việc đã hết hạn, vui lòng đăng nhập lại"); }
+  try { payload = jwt.verify(token, secret); } catch (e) {
+    if (e.name === "TokenExpiredError") throw new AppError(401, "Bạn đã không thao tác quá 30 phút nên hệ thống tự đăng xuất để bảo mật. Vui lòng đăng nhập lại.");
+    throw new AppError(401, "Phiên đăng nhập không còn hợp lệ, vui lòng đăng nhập lại");
+  }
   const u = await prisma.user.findUnique({ where: { id: payload.sub }, include: { department: true } });
   if (!u) throw new AppError(401, "Vui lòng đăng nhập");
   if (roles.length && !roles.includes(u.role)) throw forbidden();
