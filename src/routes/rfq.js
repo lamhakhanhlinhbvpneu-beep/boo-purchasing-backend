@@ -122,9 +122,11 @@ router.post("/rfqs/:code/cancel", MUA, wrap(async (req, res) => {
   if (r.status === "DA_HUY") throw bad("Yêu cầu báo giá này đã được hủy");
   const used = r.lines.some((l) => l.selection?.proposalLines.some((p) => p.proposal.status !== "DA_HUY"));
   if (used) throw bad("Đã có đề xuất mua hàng lập từ yêu cầu báo giá này nên không hủy được");
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) throw bad("Vui lòng nhập lý do hủy yêu cầu báo giá");
   await prisma.$transaction(async (tx) => {
     await tx.rFQ.update({ where: { id: r.id }, data: { status: "DA_HUY" } });
-    await history(tx, { rfqId: r.id }, label("RFQStatus", r.status), "Đã hủy", req.user.id, req.body?.reason);
+    await history(tx, { rfqId: r.id }, label("RFQStatus", r.status), "Đã hủy", req.user.id, reason);
   });
   res.json({ ok: true });
 }));

@@ -100,12 +100,16 @@ router.post("/pos/:code/send", requireAuth(ROLE.MUA), wrap(async (req, res) => {
 }));
 
 router.post("/pos/:code/cancel", requireAuth(ROLE.MUA), wrap(async (req, res) => {
-  const p = await prisma.purchaseOrder.findUnique({ where: { code: req.params.code } });
+  // UC-20: hủy PO Đã tạo hoặc Đã gửi NCC khi chưa có phiếu nhận hàng nào, bắt buộc ghi lý do
+  const p = await prisma.purchaseOrder.findUnique({ where: { code: req.params.code }, include: { _count: { select: { receipts: true } } } });
   if (!p) throw notFound();
-  if (p.status !== "DA_TAO") throw bad("Chỉ hủy được PO chưa gửi cho nhà cung cấp");
+  if (!["DA_TAO", "DA_GUI_NCC"].includes(p.status)) throw bad("Chỉ hủy được PO chưa nhận hàng");
+  if (p._count.receipts > 0) throw bad("PO đã có phiếu nhận hàng nên không hủy được");
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) throw bad("Vui lòng nhập lý do hủy PO");
   await prisma.$transaction(async (tx) => {
     await tx.purchaseOrder.update({ where: { id: p.id }, data: { status: "DA_HUY" } });
-    await history(tx, { poId: p.id }, "Đã tạo", "Đã hủy", req.user.id, req.body?.reason);
+    await history(tx, { poId: p.id }, label("POStatus", p.status), "Đã hủy", req.user.id, reason);
     // Mỗi đề xuất gắn với một PO: hủy PO thì đề xuất cũng hủy, các mặt hàng được đưa vào đề xuất mới
     await tx.purchaseProposal.update({ where: { id: p.proposalId }, data: { status: "DA_HUY" } });
     await history(tx, { proposalId: p.proposalId }, "Đã tạo PO", "Đã hủy", req.user.id, `Hủy ${p.code}`);

@@ -142,7 +142,10 @@ router.post("/proposals/:code/reject", requireAuth(ROLE.QL), wrap(async (req, re
   await transition(req, ["CHO_PHE_DUYET"], "CAN_DIEU_CHINH", notOwn(req), reason); res.json({ ok: true });
 }));
 router.post("/proposals/:code/cancel", requireAuth(ROLE.MUA), wrap(async (req, res) => {
-  await transition(req, ["NHAP", "CHO_PHE_DUYET", "CAN_DIEU_CHINH", "DUOC_PHE_DUYET"], "DA_HUY", null, req.body?.reason); res.json({ ok: true });
+  // UC-15: hủy đề xuất chưa tạo PO, bắt buộc ghi lý do
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) throw bad("Vui lòng nhập lý do hủy đề xuất");
+  await transition(req, ["NHAP", "CHO_PHE_DUYET", "CAN_DIEU_CHINH", "DUOC_PHE_DUYET"], "DA_HUY", null, reason); res.json({ ok: true });
 }));
 
 module.exports = { router };
