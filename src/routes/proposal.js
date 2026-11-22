@@ -31,9 +31,10 @@ function propOut(p) {
     deliveryTerms: q ? [q.leadTimeDays != null ? `Giao ${q.leadTimeDays} ngày` : null, q.paymentTerms].filter(Boolean).join(" · ") : "",
     payment: q?.paymentTerms || "",
     po: p.purchaseOrder?.code || null,
-    // Các lần Quản lý ra quyết định (để lọc "đã duyệt / không phê duyệt trong khoảng ngày")
-    decisions: p.history.filter((h) => h.toStatus === "Được phê duyệt" || h.toStatus === "Cần điều chỉnh")
-      .map((h) => ({ result: h.toStatus === "Được phê duyệt" ? "Được phê duyệt" : "Không phê duyệt", at: fmtDay(h.changedAt) })),
+    // Kết quả duyệt gần nhất của Quản lý (lịch sử xếp mới nhất trước) – để lọc theo kết quả duyệt gần nhất.
+    // Đề xuất đã trình lại sau lần bị trả về thì đang chờ duyệt lại, chưa có kết quả mới -> null.
+    lastDecision: ((h) => (h && h.toStatus !== "Chờ phê duyệt" ? { result: h.toStatus === "Được phê duyệt" ? "Được phê duyệt" : "Không phê duyệt", at: fmtDay(h.changedAt) } : null))(
+      p.history.find((h) => ["Được phê duyệt", "Cần điều chỉnh", "Chờ phê duyệt"].includes(h.toStatus))),
     lines: p.lines.map((l) => ({ id: l.id, selectionId: l.selectionId, pr: l.selection.rfqLine.prLine.pr.code, item: l.selection.rfqLine.prLine.item.code,
       maxQty: available(l.selection, p.id), qty: num(l.quantity), price: num(l.unitPrice) })),
   };

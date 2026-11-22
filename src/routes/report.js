@@ -17,7 +17,15 @@ router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
   const ymd = (d) => new Date(d.getTime() + 7 * 3600e3).toISOString().slice(0, 10);
   const month = `${ymd(m0)}~${ymd(new Date())}`;
   const q = (path, params) => `${path}?${new URLSearchParams(params)}`;
-  const distinct = async (where, key) => (await prisma.statusHistory.findMany({ where, distinct: [key], select: { [key]: true } })).length;
+  // Số đề xuất có quyết định GẦN NHẤT của Quản lý là `to` và quyết định đó nằm trong tháng này
+  // (khớp bộ lọc "Kết quả duyệt gần nhất" ở danh sách đề xuất); đề xuất đã trình lại thì không tính
+  const lastDecisionCount = async (to) => {
+    const hs = await prisma.statusHistory.findMany({ where: { proposalId: { not: null }, toStatus: { in: ["Được phê duyệt", "Cần điều chỉnh", "Chờ phê duyệt"] } },
+      orderBy: [{ changedAt: "desc" }, { id: "desc" }], select: { proposalId: true, toStatus: true, changedAt: true } });
+    const seen = new Set(); let n = 0;
+    for (const h of hs) { if (seen.has(h.proposalId)) continue; seen.add(h.proposalId); if (h.toStatus === to && h.changedAt >= m0) n++; }
+    return n;
+  };
   let cards = []; let recent = [];
   const hist = (where, take = 6) => prisma.statusHistory.findMany({ where, take, orderBy: { changedAt: "desc" },
     include: { pr: { include: { department: true } }, rfq: { include: { suppliers: true } }, proposal: { include: { supplier: true } }, po: { include: { proposal: { include: { supplier: true } } } }, gr: { include: { po: true } } } });
@@ -51,9 +59,9 @@ router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
     const poValue = await prisma.purchaseOrder.aggregate({ _sum: { totalAmount: true }, where: { createdAt: { gte: m0 }, status: { not: "DA_HUY" } } });
     cards = [
       ["Đề xuất chờ phê duyệt", await prisma.purchaseProposal.count({ where: { status: "CHO_PHE_DUYET" } }), q("/proposals", { status: "Chờ phê duyệt" })],
-      // Đếm theo số đề xuất (một đề xuất bị trả lại nhiều lần trong tháng chỉ tính một)
-      ["Đã duyệt trong tháng", await distinct({ proposalId: { not: null }, toStatus: "Được phê duyệt", changedAt: { gte: m0 } }, "proposalId"), q("/proposals", { decision: "Được phê duyệt", decided: month })],
-      ["Không phê duyệt trong tháng", await distinct({ proposalId: { not: null }, toStatus: "Cần điều chỉnh", changedAt: { gte: m0 } }, "proposalId"), q("/proposals", { decision: "Không phê duyệt", decided: month })],
+      // Đếm theo kết quả duyệt gần nhất của từng đề xuất, quyết định trong tháng này
+      ["Đã duyệt trong tháng", await lastDecisionCount("Được phê duyệt"), q("/proposals", { decision: "Được phê duyệt", decided: month })],
+      ["Không phê duyệt trong tháng", await lastDecisionCount("Cần điều chỉnh"), q("/proposals", { decision: "Không phê duyệt", decided: month })],
       ["Giá trị PO tháng này (triệu đồng)", ((num(poValue._sum.totalAmount) || 0) / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 }), q("/reports", { type: "po", range: month })],
     ];
     recent = uniq((await hist({ proposalId: { not: null }, proposal: { status: { not: "NHAP" } } }, 20)).map(toRow));
