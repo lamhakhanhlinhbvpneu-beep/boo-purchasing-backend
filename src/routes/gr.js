@@ -9,7 +9,8 @@ const { refreshPRs } = require("../trace");
 const KHO = requireAuth(ROLE.KHO);
 const LINE_INC = { poLine: { include: { proposalLine: { include: { selection: { include: { rfqLine: { include: { prLine: { include: { item: true } } } } } } } } } }, rejectedItem: true };
 const itemOf = (poLine) => poLine.proposalLine.selection.rfqLine.prLine.item.code;
-const INC = { po: { include: { proposal: { include: { supplier: true } } } }, warehouse: true, createdBy: true, lines: { include: LINE_INC, orderBy: { id: "asc" } } };
+const INC = { po: { include: { proposal: { include: { supplier: true } } } }, warehouse: true, createdBy: true, lines: { include: LINE_INC, orderBy: { id: "asc" } },
+  history: { where: { toStatus: "Đã kiểm tra" }, select: { toStatus: true, changedAt: true } } };
 
 // Số lượng đạt đã ghi nhận trước phiếu này (để hiển thị "Đã nhận trước"); tính gộp cho cả danh sách
 async function acceptedBeforeMany(grs) {
@@ -25,6 +26,7 @@ function grOut(g, before) {
   return {
     code: g.code, po: g.po.code, supplier: g.po.proposal.supplier.code, receivedAt: fmtDate(g.receivedDate), warehouse: g.warehouse.name,
     deliveryRef: g.deliveryNoteNo || "", note: g.note || "", status: label("GRStatus", g.status), creator: g.createdBy.fullName,
+    inspectedAt: ((h) => (h ? fmtDay(h.changedAt) : ""))(g.history?.find((h) => h.toStatus === "Đã kiểm tra")),
     lines: g.lines.map((l) => ({ poLineId: l.poLineId, item: itemOf(l.poLine), ordered: num(l.poLine.orderedQty), receivedBefore: before[l.poLineId] || 0,
       delivered: num(l.deliveredQty), passed: num(l.acceptedQty), failed: num(l.rejectedQty), reason: l.rejectedItem?.reason || "" })),
   };

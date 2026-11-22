@@ -13,6 +13,11 @@ function monthStartVN() {
 router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
   const u = req.user;
   const m0 = monthStartVN();
+  // Khoảng "tháng này" dạng YYYY-MM-DD~YYYY-MM-DD để trang danh sách tự đặt sẵn bộ lọc
+  const ymd = (d) => new Date(d.getTime() + 7 * 3600e3).toISOString().slice(0, 10);
+  const month = `${ymd(m0)}~${ymd(new Date())}`;
+  const q = (path, params) => `${path}?${new URLSearchParams(params)}`;
+  const distinct = async (where, key) => (await prisma.statusHistory.findMany({ where, distinct: [key], select: { [key]: true } })).length;
   let cards = []; let recent = [];
   const hist = (where, take = 6) => prisma.statusHistory.findMany({ where, take, orderBy: { changedAt: "desc" },
     include: { pr: { include: { department: true } }, rfq: { include: { suppliers: true } }, proposal: { include: { supplier: true } }, po: { include: { proposal: { include: { supplier: true } } } }, gr: { include: { po: true } } } });
@@ -28,7 +33,8 @@ router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
 
   if (u.role === ROLE.BPYC) {
     const c = (status) => prisma.purchaseRequest.count({ where: { departmentId: u.departmentId, status } });
-    cards = [["PR nháp", await c("NHAP"), "/pr"], ["PR đã gửi", await c("DA_GUI"), "/pr"], ["PR đang xử lý mua hàng", await c("DANG_XU_LY"), "/pr"], ["PR đã hoàn tất", await c("DA_HOAN_TAT"), "/pr"]];
+    cards = [["PR nháp", await c("NHAP"), q("/pr", { status: "Nháp" })], ["PR đã gửi", await c("DA_GUI"), q("/pr", { status: "Đã gửi" })],
+      ["PR đang xử lý mua hàng", await c("DANG_XU_LY"), q("/pr", { status: "Đang xử lý mua hàng" })], ["PR đã hoàn tất", await c("DA_HOAN_TAT"), q("/pr", { status: "Đã hoàn tất" })]];
     recent = uniq((await hist({ pr: { departmentId: u.departmentId } }, 20)).map(toRow));
   } else if (u.role === ROLE.MUA) {
     // Chỉ tính RFQ còn hạn phản hồi và còn NCC chưa gửi báo giá (RFQ quá hạn không còn "chờ")
@@ -36,27 +42,28 @@ router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
     const rfqs = await prisma.rFQ.findMany({ where: { status: "DA_GUI", responseDeadline: { gte: today } }, include: { suppliers: { include: { quotation: true } } } });
     cards = [
       ["PR chờ tổng hợp", await prisma.purchaseRequest.count({ where: { status: "DA_GUI" } }), "/consolidate"],
-      ["RFQ chờ báo giá", rfqs.filter((r) => r.suppliers.some((s) => !s.quotation)).length, "/rfq"],
-      ["Đề xuất cần điều chỉnh", await prisma.purchaseProposal.count({ where: { status: "CAN_DIEU_CHINH" } }), "/proposals"],
-      ["PO chờ phát hành", await prisma.purchaseOrder.count({ where: { status: "DA_TAO" } }), "/po"],
+      ["RFQ chờ báo giá", rfqs.filter((r) => r.suppliers.some((s) => !s.quotation)).length, q("/rfq", { waiting: "1" })],
+      ["Đề xuất cần điều chỉnh", await prisma.purchaseProposal.count({ where: { status: "CAN_DIEU_CHINH" } }), q("/proposals", { status: "Cần điều chỉnh" })],
+      ["PO chờ phát hành", await prisma.purchaseOrder.count({ where: { status: "DA_TAO" } }), q("/po", { status: "Đã tạo" })],
     ];
     recent = uniq((await hist({ OR: [{ prId: { not: null } }, { rfqId: { not: null } }, { proposalId: { not: null } }, { poId: { not: null } }] }, 30)).map(toRow));
   } else if (u.role === ROLE.QL) {
     const poValue = await prisma.purchaseOrder.aggregate({ _sum: { totalAmount: true }, where: { createdAt: { gte: m0 }, status: { not: "DA_HUY" } } });
     cards = [
-      ["Đề xuất chờ phê duyệt", await prisma.purchaseProposal.count({ where: { status: "CHO_PHE_DUYET" } }), "/proposals"],
-      ["Đã duyệt trong tháng", await prisma.statusHistory.count({ where: { proposalId: { not: null }, toStatus: "Được phê duyệt", changedAt: { gte: m0 } } }), "/proposals"],
-      ["Không phê duyệt trong tháng", await prisma.statusHistory.count({ where: { proposalId: { not: null }, toStatus: "Cần điều chỉnh", changedAt: { gte: m0 } } }), "/proposals"],
-      ["Giá trị PO tháng này (triệu đồng)", ((num(poValue._sum.totalAmount) || 0) / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 }), "/reports"],
+      ["Đề xuất chờ phê duyệt", await prisma.purchaseProposal.count({ where: { status: "CHO_PHE_DUYET" } }), q("/proposals", { status: "Chờ phê duyệt" })],
+      // Đếm theo số đề xuất (một đề xuất bị trả lại nhiều lần trong tháng chỉ tính một)
+      ["Đã duyệt trong tháng", await distinct({ proposalId: { not: null }, toStatus: "Được phê duyệt", changedAt: { gte: m0 } }, "proposalId"), q("/proposals", { decision: "Được phê duyệt", decided: month })],
+      ["Không phê duyệt trong tháng", await distinct({ proposalId: { not: null }, toStatus: "Cần điều chỉnh", changedAt: { gte: m0 } }, "proposalId"), q("/proposals", { decision: "Không phê duyệt", decided: month })],
+      ["Giá trị PO tháng này (triệu đồng)", ((num(poValue._sum.totalAmount) || 0) / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 }), q("/reports", { type: "po", range: month })],
     ];
     recent = uniq((await hist({ proposalId: { not: null }, proposal: { status: { not: "NHAP" } } }, 20)).map(toRow));
   } else {
     const rej = await prisma.rejectedItem.findMany({ include: { grLine: { include: { poLine: true } } } });
     cards = [
-      ["PO cần nhận", await prisma.purchaseOrder.count({ where: { status: { in: ["DA_GUI_NCC", "NHAN_MOT_PHAN"] } } }), "/po"],
-      ["Phiếu chờ kiểm tra", await prisma.goodsReceipt.count({ where: { status: "CHO_KIEM_TRA" } }), "/gr"],
-      ["Phiếu đã kiểm tra tháng này", await prisma.statusHistory.count({ where: { grId: { not: null }, toStatus: "Đã kiểm tra", changedAt: { gte: m0 } } }), "/gr"],
-      ["Dòng hàng còn phải giao bù", rej.filter((r) => num(r.grLine.poLine.receivedQty) < num(r.grLine.poLine.orderedQty)).length, "/returns"],
+      ["PO cần nhận", await prisma.purchaseOrder.count({ where: { status: { in: ["DA_GUI_NCC", "NHAN_MOT_PHAN"] } } }), "/po"], // trang PO của Kho chỉ gồm PO cần nhận
+      ["Phiếu chờ kiểm tra", await prisma.goodsReceipt.count({ where: { status: "CHO_KIEM_TRA" } }), q("/gr", { status: "Chờ kiểm tra" })],
+      ["Phiếu đã kiểm tra tháng này", await prisma.statusHistory.count({ where: { grId: { not: null }, toStatus: "Đã kiểm tra", changedAt: { gte: m0 } } }), q("/gr", { status: "Đã kiểm tra", inspected: month })],
+      ["Dòng hàng còn phải giao bù", rej.filter((r) => num(r.grLine.poLine.receivedQty) < num(r.grLine.poLine.orderedQty)).length, q("/returns", { pending: "1" })],
     ];
     const grs = await prisma.goodsReceipt.findMany({ where: { status: "CHO_KIEM_TRA" }, include: { po: true }, orderBy: { code: "desc" } });
     const pos = await prisma.purchaseOrder.findMany({ where: { status: { in: ["DA_GUI_NCC", "NHAN_MOT_PHAN"] } }, include: { proposal: { include: { supplier: true } } }, orderBy: { expectedDeliveryDate: "asc" } });
