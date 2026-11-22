@@ -2,6 +2,7 @@
 // mỗi yêu cầu hợp lệ trả kèm mã mới ở header "x-new-token" (gia hạn trượt).
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
+const crypto = require("crypto");
 const prisma = require("./db");
 const { label } = require("./enums");
 const { AppError, forbidden, wrap } = require("./util");
@@ -11,7 +12,9 @@ const SECRET = () => {
   return process.env.JWT_SECRET;
 };
 const TTL = process.env.TOKEN_TTL || "30m";
-const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, SECRET(), { expiresIn: TTL });
+// "pv": dấu vân tay của mật khẩu hiện tại. Khi mật khẩu đổi, dấu vân tay đổi theo nên mọi phiên cũ hết hiệu lực.
+const pwStamp = (u) => crypto.createHash("sha256").update(u.passwordHash).digest("hex").slice(0, 12);
+const sign = (u) => jwt.sign({ sub: u.id, role: u.role, pv: pwStamp(u) }, SECRET(), { expiresIn: TTL });
 
 const userOut = (u) => ({ id: u.id, username: u.username, fullName: u.fullName, email: u.email, role: label("UserRole", u.role), roleKey: u.role, department: u.department?.name ?? "" });
 
@@ -35,6 +38,7 @@ const requireAuth = (...roles) => wrap(async (req, res, next) => {
   }
   const u = await prisma.user.findUnique({ where: { id: payload.sub }, include: { department: true } });
   if (!u) throw new AppError(401, "Vui lòng đăng nhập");
+  if (payload.pv !== pwStamp(u)) throw new AppError(401, "Mật khẩu tài khoản vừa được thay đổi. Vui lòng đăng nhập lại bằng mật khẩu mới.");
   if (roles.length && !roles.includes(u.role)) throw forbidden();
   req.user = u;
   res.setHeader("x-new-token", sign(u));
