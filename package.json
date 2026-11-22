@@ -11,7 +11,8 @@
     "db:generate": "prisma generate",
     "db:status": "prisma migrate status",
     "db:seed": "node prisma/seed-full.js",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "vercel-build": "node prisma/seed-if-new.js"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

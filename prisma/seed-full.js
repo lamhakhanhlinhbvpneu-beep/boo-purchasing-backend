@@ -1,4 +1,4 @@
-// Nạp bộ dữ liệu mô phỏng đầy đủ (01/06 – 18/11/2026): npm run db:seed:full
+// Nạp bộ dữ liệu mô phỏng đầy đủ (01/01 – 20/11/2026): npm run db:seed:full
 // Dữ liệu được sinh bởi prisma/data/gen_data.py (Python) và lưu ở prisma/data/seed_data.json.
 // CẢNH BÁO: lệnh này XÓA toàn bộ dữ liệu cũ trong cơ sở dữ liệu.
 require("dotenv").config();
