@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, key, ROLE } = require("../enums");
-const { wrap, bad, notFound, fmtDay, nextSupplierCode, num } = require("../util");
+const { wrap, bad, notFound, fmtDay, nextSupplierCode, num, codeTx } = require("../util");
 
 const supOut = (s) => ({ code: s.code, name: s.name, taxCode: s.taxCode || "", contact: s.contactPerson || "", phone: s.phone || "", email: s.email || "", address: s.address || "", status: label("SupplierStatus", s.status) });
 
@@ -62,7 +62,7 @@ async function checkTax(taxCode, exceptCode) {
 router.post("/suppliers", MUA, wrap(async (req, res) => {
   const data = supplierData(req.body || {});
   await checkTax(data.taxCode);
-  const s = await prisma.$transaction(async (tx) => tx.supplier.create({ data: { ...data, code: await nextSupplierCode(tx) } }));
+  const s = await codeTx(async (tx) => tx.supplier.create({ data: { ...data, code: await nextSupplierCode(tx) } }));
   res.status(201).json(supOut(s));
 }));
 

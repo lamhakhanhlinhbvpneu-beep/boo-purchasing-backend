@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, ROLE } = require("../enums");
-const { wrap, bad, notFound, fmtDate, fmtDay, fmtTime, todayVN, parseDate, num, nextCode, history, histOut } = require("../util");
+const { wrap, bad, notFound, fmtDate, fmtDay, fmtTime, todayVN, parseDate, num, nextCode, history, histOut, codeTx, LIST } = require("../util");
 const { WAREHOUSE_ADDR } = require("../constants");
 
 const INC = {
@@ -29,7 +29,7 @@ const KHO_STATUSES = ["DA_GUI_NCC", "NHAN_MOT_PHAN"];
 
 router.get("/pos", requireAuth(ROLE.MUA, ROLE.KHO), wrap(async (req, res) => {
   const where = req.user.role === ROLE.KHO ? { status: { in: KHO_STATUSES } } : {};
-  const list = await prisma.purchaseOrder.findMany({ where, include: INC, orderBy: { code: "desc" } });
+  const list = await prisma.purchaseOrder.findMany({ where, relationLoadStrategy: LIST, include: INC, orderBy: { code: "desc" } });
   res.json(list.map(poOut));
 }));
 
@@ -65,7 +65,7 @@ router.post("/pos", requireAuth(ROLE.MUA), wrap(async (req, res) => {
   if (!prop) throw notFound("Không tìm thấy đề xuất");
   if (prop.status !== "DUOC_PHE_DUYET") throw bad("Chỉ tạo PO từ đề xuất đã được phê duyệt");
   const f = await poFields(b);
-  const po = await prisma.$transaction(async (tx) => {
+  const po = await codeTx(async (tx) => {
     const code = await nextCode(tx, "purchaseOrder", "PO");
     const po = await tx.purchaseOrder.create({ data: { ...f, code, proposalId: prop.id, paymentTerms: prop.lines[0]?.selection.quotationLine.quotation.paymentTerms || null,
       totalAmount: prop.totalAmount, createdById: req.user.id,

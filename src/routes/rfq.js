@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, ROLE } = require("../enums");
-const { wrap, bad, notFound, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history } = require("../util");
+const { wrap, bad, notFound, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history, codeTx, LIST } = require("../util");
 const { refreshPRs } = require("../trace");
 
 const MUA = requireAuth(ROLE.MUA);
@@ -33,7 +33,7 @@ function byItem(lines) {
 }
 
 router.get("/rfqs", MUA, wrap(async (req, res) => {
-  const list = await prisma.rFQ.findMany({ include: INC, orderBy: { code: "desc" } });
+  const list = await prisma.rFQ.findMany({ relationLoadStrategy: LIST, include: INC, orderBy: { code: "desc" } });
   res.json(list.map(rfqOut));
 }));
 
@@ -91,7 +91,7 @@ async function doSend(tx, rfqId, userId) {
 router.post("/rfqs", MUA, wrap(async (req, res) => {
   const send = !!req.body?.send;
   const v = await validateRFQ(req.body || {}, send);
-  const r = await prisma.$transaction(async (tx) => {
+  const r = await codeTx(async (tx) => {
     const code = await nextCode(tx, "rFQ", "RFQ");
     const r = await tx.rFQ.create({ data: { code, responseDeadline: v.deadline, note: v.note, createdById: req.user.id } });
     await writeLines(tx, r.id, v);
@@ -178,7 +178,7 @@ router.post("/rfqs/:code/quotes/:sup", MUA, wrap(async (req, res) => {
   }
   if (!priced) throw bad("Báo giá cần có đơn giá cho ít nhất một mặt hàng");
   const data = { supplierRefNo: b.supplierRef || null, receivedDate, leadTimeDays, paymentTerms: b.payment || null, totalAmount: total };
-  const out = await prisma.$transaction(async (tx) => {
+  const out = await codeTx(async (tx) => {
     if (q) {
       await tx.quotationLine.deleteMany({ where: { quotationId: q.id } });
       return tx.quotation.update({ where: { id: q.id }, data: { ...data, lines: { create: lineData } } });
@@ -190,7 +190,7 @@ router.post("/rfqs/:code/quotes/:sup", MUA, wrap(async (req, res) => {
 }));
 
 router.get("/quotations", MUA, wrap(async (req, res) => {
-  const list = await prisma.quotation.findMany({
+  const list = await prisma.quotation.findMany({ relationLoadStrategy: LIST,
     include: { rfqSupplier: { include: { rfq: { include: { lines: { include: { prLine: { include: { item: true, pr: true } } } } } }, supplier: true } }, lines: { include: { rfqLine: { include: { prLine: { include: { item: true, pr: true } } } } } } },
     orderBy: { code: "desc" },
   });

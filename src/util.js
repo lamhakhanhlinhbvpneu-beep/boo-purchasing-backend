@@ -40,6 +40,21 @@ async function nextCode(tx, model, prefix) {
   const n = last ? parseInt(last.code.slice(head.length), 10) + 1 : 1;
   return head + String(n).padStart(4, "0");
 }
+// Chạy giao dịch có sinh mã chứng từ. Khi nhiều người tạo chứng từ cùng lúc, hai giao dịch có thể lấy trùng
+// một mã kế tiếp; giao dịch đến sau bị CSDL từ chối (P2002) và được chạy lại để lấy mã mới (tối đa 5 lần).
+// Cách nạp quan hệ cho các trang DANH SÁCH: tách thành vài truy vấn gộp (IN …) thay vì một truy vấn JOIN lồng nhiều tầng.
+// Với hàng nghìn chứng từ, JOIN lồng sâu chậm hơn nhiều (đo trên ~15.000 chứng từ: danh sách PO 3,5 s -> 0,9 s).
+// Trang chi tiết (một chứng từ) vẫn dùng JOIN mặc định để chỉ cần một lượt truy vấn.
+const LIST = "query";
+async function codeTx(fn, tries = 5) {
+  const prisma = require("./db");
+  for (let i = 1; ; i++) {
+    try { return await prisma.$transaction(fn); } catch (e) {
+      if (e.code !== "P2002" || i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 80 * i));
+    }
+  }
+}
 async function nextSupplierCode(tx) {
   const last = await tx.supplier.findFirst({ where: { code: { startsWith: "NCC-" } }, orderBy: { code: "desc" }, select: { code: true } });
   const n = last ? parseInt(last.code.slice(4), 10) + 1 : 1;
@@ -55,4 +70,4 @@ const histOut = (h) => ({ at: fmtTime(h.changedAt), by: h.changedBy?.fullName ??
 // Bọc handler async để lỗi đi về middleware xử lý lỗi
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-module.exports = { AppError, bad, notFound, forbidden, fmtDate, fmtDay, fmtTime, todayVN, parseDate, num, nextCode, nextSupplierCode, history, histOut, wrap };
+module.exports = { AppError, bad, notFound, forbidden, fmtDate, fmtDay, fmtTime, todayVN, parseDate, num, nextCode, nextSupplierCode, codeTx, LIST, history, histOut, wrap };

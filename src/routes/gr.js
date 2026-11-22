@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, ROLE } = require("../enums");
-const { wrap, bad, notFound, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history, histOut } = require("../util");
+const { wrap, bad, notFound, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history, histOut, codeTx, LIST } = require("../util");
 const { refreshPRs } = require("../trace");
 
 const KHO = requireAuth(ROLE.KHO);
@@ -16,9 +16,12 @@ const INC = { po: { include: { proposal: { include: { supplier: true } } } }, wa
 async function acceptedBeforeMany(grs) {
   const lineIds = [...new Set(grs.flatMap((g) => g.lines.map((l) => l.poLineId)))];
   const prev = await prisma.gRLine.findMany({ where: { poLineId: { in: lineIds }, gr: { status: "DA_KIEM_TRA" } }, include: { gr: { select: { createdAt: true } } } });
+  // Gom theo dòng PO để mỗi phiếu chỉ duyệt các lần nhận của chính dòng hàng của nó
+  const byLine = new Map();
+  for (const l of prev) { if (!byLine.has(l.poLineId)) byLine.set(l.poLineId, []); byLine.get(l.poLineId).push([l.gr.createdAt.getTime(), num(l.acceptedQty) || 0]); }
   return (g) => {
-    const m = {};
-    for (const l of prev) if (l.gr.createdAt < g.createdAt) m[l.poLineId] = (m[l.poLineId] || 0) + (num(l.acceptedQty) || 0);
+    const m = {}; const t = g.createdAt.getTime();
+    for (const id of new Set(g.lines.map((l) => l.poLineId))) for (const [at, q] of byLine.get(id) || []) if (at < t) m[id] = (m[id] || 0) + q;
     return m;
   };
 }
@@ -33,7 +36,7 @@ function grOut(g, before) {
 }
 
 router.get("/grs", KHO, wrap(async (req, res) => {
-  const list = await prisma.goodsReceipt.findMany({ include: INC, orderBy: { code: "desc" } });
+  const list = await prisma.goodsReceipt.findMany({ relationLoadStrategy: LIST, include: INC, orderBy: { code: "desc" } });
   const before = await acceptedBeforeMany(list);
   res.json(list.map((g) => grOut(g, before(g))));
 }));
@@ -88,7 +91,7 @@ router.post("/grs", KHO, wrap(async (req, res) => {
   if (!po) throw notFound("Không tìm thấy đơn mua hàng");
   if (!["DA_GUI_NCC", "NHAN_MOT_PHAN"].includes(po.status)) throw bad("Đơn mua hàng này không ở trạng thái chờ nhận hàng");
   const f = await grFields(b, po);
-  const g = await prisma.$transaction(async (tx) => {
+  const g = await codeTx(async (tx) => {
     const code = await nextCode(tx, "goodsReceipt", "GR");
     const g = await tx.goodsReceipt.create({ data: { ...f.data, code, poId: po.id, createdById: req.user.id, lines: { create: f.lines } } });
     await history(tx, { grId: g.id }, null, "Chờ kiểm tra", req.user.id, "Tạo mới");
@@ -149,7 +152,7 @@ router.post("/grs/:code/inspect", KHO, wrap(async (req, res) => {
 
 // Hàng không đạt cần đổi trả / giao bù (UC-24, mức thiết kế)
 router.get("/rejected-items", KHO, wrap(async (req, res) => {
-  const list = await prisma.rejectedItem.findMany({ include: { grLine: { include: { gr: { include: { po: { include: { proposal: { include: { supplier: true } } } } } }, poLine: { include: LINE_INC.poLine.include } } } }, orderBy: { createdAt: "desc" } });
+  const list = await prisma.rejectedItem.findMany({ relationLoadStrategy: LIST, include: { grLine: { include: { gr: { include: { po: { include: { proposal: { include: { supplier: true } } } } } }, poLine: { include: LINE_INC.poLine.include } } } }, orderBy: { createdAt: "desc" } });
   res.json(list.map((r) => {
     const pl = r.grLine.poLine;
     return { at: fmtDay(r.createdAt), gr: r.grLine.gr.code, po: r.grLine.gr.po.code, sup: r.grLine.gr.po.proposal.supplier.code, item: pl.proposalLine.selection.rfqLine.prLine.item.code,

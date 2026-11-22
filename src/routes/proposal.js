@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, ROLE } = require("../enums");
-const { wrap, bad, notFound, forbidden, fmtDay, fmtTime, num, nextCode, history, histOut } = require("../util");
+const { wrap, bad, notFound, forbidden, fmtDay, fmtTime, num, nextCode, history, histOut, codeTx, LIST } = require("../util");
 
 const SEL_INC = { rfqLine: { include: { rfq: true, prLine: { include: { pr: true, item: true } } } }, quotationLine: { include: { quotation: { include: { rfqSupplier: { include: { supplier: true } } } } } }, proposalLines: { include: { proposal: true } } };
 const INC = {
@@ -42,7 +42,7 @@ function propOut(p) {
 
 router.get("/proposals", requireAuth(ROLE.MUA, ROLE.QL), wrap(async (req, res) => {
   const where = req.user.role === ROLE.QL ? { status: { not: "NHAP" } } : {};
-  const list = await prisma.purchaseProposal.findMany({ where, include: INC, orderBy: { code: "desc" } });
+  const list = await prisma.purchaseProposal.findMany({ where, relationLoadStrategy: LIST, include: INC, orderBy: { code: "desc" } });
   res.json(list.map(propOut));
 }));
 
@@ -94,7 +94,7 @@ async function buildLines(lines, exceptProposalId) {
 router.post("/proposals", requireAuth(ROLE.MUA), wrap(async (req, res) => {
   const b = req.body || {};
   const v = await buildLines(b.lines);
-  const p = await prisma.$transaction(async (tx) => {
+  const p = await codeTx(async (tx) => {
     const code = await nextCode(tx, "purchaseProposal", "DX");
     const p = await tx.purchaseProposal.create({ data: { code, supplierId: v.supplierId, totalAmount: v.total, note: b.note || null, createdById: req.user.id,
       status: b.submit ? "CHO_PHE_DUYET" : "NHAP", submitCount: b.submit ? 1 : 0, lines: { create: v.data } } });

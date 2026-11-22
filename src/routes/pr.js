@@ -3,7 +3,7 @@ const router = require("express").Router();
 const prisma = require("../db");
 const { requireAuth } = require("../auth");
 const { label, key, ROLE } = require("../enums");
-const { wrap, bad, notFound, forbidden, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history, histOut } = require("../util");
+const { wrap, bad, notFound, forbidden, fmtDate, fmtDay, todayVN, parseDate, num, nextCode, history, histOut, codeTx, LIST } = require("../util");
 
 const INC = { department: true, createdBy: true, lines: { include: { item: true }, orderBy: { lineNo: "asc" } } };
 const prOut = (p) => ({
@@ -19,7 +19,7 @@ function scope(u) {
 }
 
 router.get("/prs", requireAuth(ROLE.BPYC, ROLE.MUA), wrap(async (req, res) => {
-  const list = await prisma.purchaseRequest.findMany({ where: scope(req.user), include: INC, orderBy: { code: "desc" } });
+  const list = await prisma.purchaseRequest.findMany({ where: scope(req.user), relationLoadStrategy: LIST, include: INC, orderBy: { code: "desc" } });
   res.json(list.map(prOut));
 }));
 
@@ -86,7 +86,7 @@ async function validate(b, submit) {
 router.post("/prs", requireAuth(ROLE.BPYC), wrap(async (req, res) => {
   const submit = !!req.body?.submit;
   const v = await validate(req.body || {}, submit);
-  const pr = await prisma.$transaction(async (tx) => {
+  const pr = await codeTx(async (tx) => {
     const code = await nextCode(tx, "purchaseRequest", "PR");
     const p = await tx.purchaseRequest.create({
       data: { code, departmentId: req.user.departmentId, neededDate: v.neededDate, reason: v.reason, status: submit ? "DA_GUI" : "NHAP", createdById: req.user.id, lines: { create: v.lines } },
