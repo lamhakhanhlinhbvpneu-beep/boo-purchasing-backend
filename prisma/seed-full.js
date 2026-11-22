@@ -35,7 +35,7 @@ function convert(row) {
   console.log(`Dữ liệu mô phỏng chốt tại ${generatedAt}. Xóa dữ liệu cũ…`);
   await prisma.$executeRawUnsafe(`TRUNCATE ${[...names].reverse().map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`);
 
-  const passwordHash = await bcrypt.hash("123456", 10);
+  const passwordHash = await bcrypt.hash("Boo@MuaHang26", 10);
   for (const t of names) {
     let rows = tables[t].map(convert);
     if (t === "User") rows = rows.map((r) => ({ ...r, passwordHash }));
@@ -44,6 +44,6 @@ function convert(row) {
     if (rows.length) await prisma.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"', 'id'), (SELECT MAX(id) FROM "${t}"))`);
     console.log(`  ${t.padEnd(18)} ${rows.length}`);
   }
-  console.log("Xong. Tài khoản đăng nhập dùng chung mật khẩu 123456.");
+  console.log("Xong. Tài khoản đăng nhập dùng chung mật khẩu Boo@MuaHang26.");
   await prisma.$disconnect();
 })().catch(async (e) => { console.error("LỖI:", e.message); await prisma.$disconnect(); process.exit(1); });

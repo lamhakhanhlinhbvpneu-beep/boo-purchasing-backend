@@ -7,7 +7,7 @@ Express + Prisma 7 + PostgreSQL (Supabase). Triển khai trên Vercel dưới d�
    Tạo JWT_SECRET: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 2. `npm.cmd install` (tự chạy `prisma generate`)
 3. `npm.cmd run db:migrate` – tạo/cập nhật bảng trên Supabase
-4. `npm.cmd run db:seed` – **xóa toàn bộ dữ liệu cũ** rồi nạp bộ dữ liệu mô phỏng 01/01 – 20/11/2026 (mật khẩu chung `123456`)
+4. `npm.cmd run db:seed` – **xóa toàn bộ dữ liệu cũ** rồi nạp bộ dữ liệu mô phỏng 01/01 – 20/11/2026 (mật khẩu chung `Boo@MuaHang26`)
 5. `npm.cmd run dev` → http://localhost:4000/api/health
 
 ## Cấu trúc
