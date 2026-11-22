@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Sinh bộ dữ liệu mô phỏng hoạt động mua hàng của BOO Fashion từ 01/06/2026 đến 18/11/2026.
+"""Sinh bộ dữ liệu mô phỏng hoạt động mua hàng của BOO Fashion từ 02/01/2026 đến 20/11/2026.
 
 Cách làm: mô phỏng theo thời gian từng chứng từ (PR -> tổng hợp -> RFQ -> báo giá -> chọn NCC
 -> đề xuất -> phê duyệt -> PO -> nhận hàng -> kiểm tra). Mỗi bước có xác suất và độ trễ ước lượng;
@@ -13,14 +13,17 @@ from collections import defaultdict, Counter
 from catalog import *  # noqa
 
 import os, sys
-SEED = int(os.environ.get("SEED", 319))
+SEED = int(os.environ.get("SEED", 488))
 rng = random.Random(SEED)
-START = dt.datetime(2026, 6, 1, 8, 0)
-NOW = dt.datetime(2026, 11, 18, 15, 0)          # giờ Việt Nam
+START = dt.datetime(2026, 1, 2, 8, 0)
+NOW = dt.datetime(2026, 11, 20, 15, 0)          # giờ Việt Nam
+# Ngày nghỉ lễ 2026: Tết Dương lịch, Tết Nguyên đán (14–22/02), Giỗ Tổ (bù 27/04), 30/4–1/5, Quốc khánh (1–2/9)
+HOLIDAYS = {dt.date(2026, 1, 1), *[dt.date(2026, 2, d) for d in range(14, 23)], dt.date(2026, 4, 27), dt.date(2026, 4, 30), dt.date(2026, 5, 1),
+            dt.date(2026, 9, 1), dt.date(2026, 9, 2)}
 D = dt.timedelta
 
 # ---------------------------------------------------------------- tiện ích thời gian
-def is_workday(d): return d.weekday() < 5
+def is_workday(d): return d.weekday() < 5 and d not in HOLIDAYS
 def at(day, h, m=0): return dt.datetime(day.year, day.month, day.day, h, m)
 def rand_time(day, h0=8.5, h1=16.5):
     x = rng.uniform(h0, h1); return at(day, int(x), int((x % 1) * 60))
@@ -71,11 +74,14 @@ for code, name, u, g, price, qmin, qmax, step, depts in ITEMS:
 wh = {n: add("Warehouse", {"code": c, "name": n})["id"] for c, n in WAREHOUSES}
 sups = []
 for (code, name, groups, tax, contact, phone, email, addr, factor, lead, delay, defect, pay, stop) in SUPPLIERS:
+    since = dt.datetime.fromisoformat(SUP_SINCE[code]) if code in SUP_SINCE else None
     r = add("Supplier", {"code": code, "name": name, "taxCode": tax, "contactPerson": contact, "phone": phone, "email": email, "address": addr,
-                         "status": "NGUNG_HOAT_DONG" if stop else "DANG_HOAT_DONG", "createdAt": dt.datetime(2026, 1, 5, 9, 0)})
+                         "status": "NGUNG_HOAT_DONG" if stop else "DANG_HOAT_DONG",
+                         "createdAt": since.replace(hour=9) if since else dt.datetime(2025, 12, 15, 9, 0)})
     sups.append(dict(id=r["id"], code=code, groups=groups.split(), factor=factor, lead=lead, delay=delay, defect=defect, pay=pay,
-                     stop=dt.datetime.fromisoformat(stop) if stop else None, abbr=code[-2:]))
-def active_sups(group, t): return [s for s in sups if group in s["groups"] and (s["stop"] is None or t < s["stop"])]
+                     stop=dt.datetime.fromisoformat(stop) if stop else None, since=since, abbr=code[-2:]))
+def active_sups(group, t):
+    return [s for s in sups if group in s["groups"] and (s["stop"] is None or t < s["stop"]) and (s["since"] is None or t >= s["since"])]
 
 def ctx_text(tpl, t):
     bst = [n for d0, n in COLLECTIONS if dt.datetime.fromisoformat(d0) <= t + D(days=40)][-1]
@@ -83,17 +89,18 @@ def ctx_text(tpl, t):
     return tpl.format(bst=bst, m=t.month, sale=sale)
 def round_price(p): return round(p / 500) * 500 if p >= 10000 else (round(p / 50) * 50 if p >= 1000 else round(p / 10) * 10)
 def rand_qty(it):
-    q = rng.triangular(it["qmin"], it["qmax"], it["qmin"] + (it["qmax"] - it["qmin"]) * 0.3)
+    q = rng.triangular(it["qmin"], it["qmax"], it["qmin"] + (it["qmax"] - it["qmin"]) * 0.55)
     return max(it["qmin"], int(round(q / it["step"]) * it["step"]))
 
 # ---------------------------------------------------------------- 1. PR
-DEPT_RATE = {"TKSP": 0.22, "KHSX": 0.34, "BL": 0.22, "MKT": 0.12, "TMDT": 0.20}
-NLINES = {"TKSP": (1, 3), "KHSX": (2, 5), "BL": (1, 3), "MKT": (1, 2), "TMDT": (1, 3)}
+DEPT_RATE = {"TKSP": 0.37, "KHSX": 0.57, "BL": 0.36, "MKT": 0.20, "TMDT": 0.33}   # ~2 PR mỗi ngày làm việc
+SEASON = {1: 1.2, 2: 0.6, 3: 1.15, 4: 1.0, 5: 1.0, 6: 0.95, 7: 1.0, 8: 1.2, 9: 1.25, 10: 1.25, 11: 1.1, 12: 1.0}
+NLINES = {"TKSP": (1, 4), "KHSX": (2, 6), "BL": (1, 3), "MKT": (1, 3), "TMDT": (1, 3)}
 prs = []
 day = START.date()
 while day <= NOW.date():
     if is_workday(day):
-        season = 1.25 if day.month in (8, 9, 10) else (0.9 if day.month == 6 else 1.0)
+        season = SEASON[day.month]
         for d, p in DEPT_RATE.items():
             if rng.random() >= p * season: continue
             t = rand_time(day)
@@ -144,7 +151,7 @@ def make_rfq(lines, t, buyer):
     hist("rfq", rfq, None, "Nháp", buyer, t, "Tạo mới")
     rss = [add("RFQSupplier", {"rfqId": rfq["id"], "supplierId": s["id"], "sentAt": None, "_s": s}) for s in chosen]
     rfq["_rs"] = rss
-    if (NOW - t).days < 2 and rng.random() < 0.5:
+    if (NOW - t).days < 3 and rng.random() < 0.6:
         rfq["responseDeadline"] = next_workday(t, rng.randint(4, 6)); return
     sent = t + D(minutes=rng.randint(5, 40))
     if sent > NOW: return
@@ -224,6 +231,21 @@ def run_quotes(rfq, sent, buyer):
         if (NOW - decide).days < 4 and rng.random() < 0.5: continue        # đã chọn NCC, chưa lập đề xuất
         run_proposal(q, sels, later(decide, 0.5, 8), buyer)
 
+PL = {"NHAP": "Nháp", "CHO_PHE_DUYET": "Chờ phê duyệt", "CAN_DIEU_CHINH": "Cần điều chỉnh", "DUOC_PHE_DUYET": "Được phê duyệt", "DA_TAO_PO": "Đã tạo PO"}
+CANCEL_DX = {
+    "NHAP": ["Chọn nhầm dòng hàng, lập lại đề xuất", "Gộp vào đề xuất khác cùng nhà cung cấp"],
+    "CHO_PHE_DUYET": ["Nhà cung cấp báo điều chỉnh giá, rút đề xuất để lập lại", "Bộ phận yêu cầu đổi số lượng, rút đề xuất"],
+    "CAN_DIEU_CHINH": ["Nhà cung cấp không đồng ý điều chỉnh, hủy để lập lại đề xuất", "Quản lý đề nghị tách đề xuất theo đợt giao hàng"],
+    "DUOC_PHE_DUYET": ["Bộ phận yêu cầu thay đổi thời gian cần hàng, lập lại đề xuất", "Nhà cung cấp báo hết hàng tạm thời, lập lại khi có hàng"],
+}
+def cancel_proposal(p, q, t, by):
+    """UC-15: hủy đề xuất chưa tạo PO, ghi lý do; các dòng hàng được lập lại thành đề xuất mới."""
+    if t > NOW: return False
+    why = rng.choice(CANCEL_DX[p["status"]])
+    hist("proposal", p, PL[p["status"]], "Đã hủy", by, t, why); p["status"] = "DA_HUY"
+    run_proposal(q, [pl["_sel"] for pl in p["_lines"]], later(t, 2, 16), by, note="Lập lại sau khi hủy đề xuất trước")
+    return True
+
 def run_proposal(q, sels, t, buyer, note=None):
     if t > NOW: return
     s = q["_s"]
@@ -234,22 +256,28 @@ def run_proposal(q, sels, t, buyer, note=None):
     for pl, (sel, _, _) in zip(p["_lines"], lines): pl["_sel"] = sel
     hist("proposal", p, None, "Nháp", buyer, t, "Tạo mới")
     sub = later(t, 0.1, 1.5)
-    if sub > NOW or ((NOW - t).days < 1 and rng.random() < 0.3): return
+    if sub > NOW or ((NOW - t).days < 3 and rng.random() < 0.5): return          # còn nháp
+
+    if rng.random() < 0.007 and cancel_proposal(p, q, later(t, 0.1, 1), buyer): return
     def submit(at_t, frm, reason=None):
         p["status"] = "CHO_PHE_DUYET"; p["submitCount"] += 1; hist("proposal", p, frm, "Chờ phê duyệt", buyer, at_t, reason)
     submit(sub, "Nháp")
     cur = sub; rejected = 0
     while True:
-        rv = later(cur, 2, 16 if total > 50_000_000 else 10)
-        if rv > NOW: return
+        rv = later(cur, 4, 24 if total > 50_000_000 else 16)          # quản lý xem xét trong 0,5–3 ngày làm việc
+        if rv > NOW or ((NOW - cur).days < 3 and rng.random() < 0.4): return       # quản lý chưa xem
+        if rng.random() < 0.006 and cancel_proposal(p, q, later(cur, 0.5, max(1, (rv - cur).total_seconds() / 3600 * 0.6)), buyer): return
         mgr = rng.choice(QL)
         if rejected < 2 and rng.random() < (0.16 if rejected == 0 else 0.05):
             rj = rng.choice(PROPOSAL_REJECT)
             p["status"] = "CAN_DIEU_CHINH"; hist("proposal", p, "Chờ phê duyệt", "Cần điều chỉnh", mgr, rv, rj[0]); rejected += 1
             adj = later(rv, 8, 52)                      # NV mua hàng cần thời gian thương lượng lại với NCC
             if adj > NOW: return
+            if rng.random() < 0.07 and cancel_proposal(p, q, adj, buyer): return
             p["note"] = rj[1]; submit(adj, "Cần điều chỉnh", rj[1]); cur = adj; continue
         p["status"] = "DUOC_PHE_DUYET"; hist("proposal", p, "Chờ phê duyệt", "Được phê duyệt", mgr, rv)
+        if (NOW - rv).days < 3 and rng.random() < 0.4: return          # đã duyệt, chưa kịp tạo PO
+        if rng.random() < 0.008 and cancel_proposal(p, q, later(rv, 1, 12), buyer): return
         run_po(p, q, later(rv, 2, 24), buyer); return
 
 ADD_TERMS = [None, None, "Giao kèm phiếu giao hàng ghi rõ số đơn đặt hàng", "Đóng gói theo từng màu và size", "Giao trong giờ hành chính, báo trước 1 ngày",
@@ -280,10 +308,17 @@ def run_po(p, q, t, buyer):
             hist("po", po, "Đã tạo", "Đã hủy", buyer, ct, why); hist("proposal", p, "Đã tạo PO", "Đã hủy", buyer, ct, why)
             p["_relink"] = True
             return run_proposal(q, [pl["_sel"] for pl in p["_lines"]], later(ct, 1, 4), buyer, note="Lập lại sau khi hủy đơn mua hàng")
-    snt = later(t, 0.5, 9)
-    if snt > NOW: return
+    snt = later(t, 1, 16)
+    if snt > NOW or ((NOW - t).days < 3 and rng.random() < 0.45): return       # PO chưa gửi NCC
     po["status"] = "DA_GUI_NCC"; po["sentAt"] = snt; po["sendMethod"] = rng.choices(["Email", "Zalo / tin nhắn", "Gửi trực tiếp"], [80, 15, 5])[0]
     hist("po", po, "Đã tạo", "Đã gửi NCC", buyer, snt, f"Gửi qua {po['sendMethod']}")
+    if rng.random() < 0.008:                                   # NCC báo không giao được trước khi giao hàng
+        ct = later(snt, 4, 30)
+        if ct <= NOW:
+            po["status"] = "DA_HUY"; p["status"] = "DA_HUY"
+            why = rng.choice(["Nhà cung cấp báo không giao kịp tiến độ, hủy đơn để đặt lại", "Nhà cung cấp báo thiếu nguyên liệu, không giao được đơn này"])
+            hist("po", po, "Đã gửi NCC", "Đã hủy", buyer, ct, why); hist("proposal", p, "Đã tạo PO", "Đã hủy", buyer, ct, why)
+            return run_proposal(q, [pl["_sel"] for pl in p["_lines"]], later(ct, 2, 12), buyer, note="Lập lại sau khi hủy đơn mua hàng")
     run_receipts(po, snt)
 
 def run_receipts(po, snt):
@@ -321,9 +356,11 @@ def run_receipts(po, snt):
         if it > NOW: continue
         po["_last_insp"] = it
         insp = rng.choice(KHO)
+        all_bad = len(grl) == 1 and rng.random() < 0.012                  # cả lần giao không đạt
         for g in grl:
             l = g["_l"]; dq = g["deliveredQty"]; failed = 0
-            if rng.random() < s["defect"] and dq >= 2:
+            if all_bad: failed = dq
+            elif rng.random() < s["defect"] and dq >= 2:
                 failed = max(1, int(dq * rng.uniform(0.01, 0.06)))
                 failed = min(failed, dq - 1)
             g["acceptedQty"] = dq - failed; g["rejectedQty"] = failed
@@ -334,7 +371,7 @@ def run_receipts(po, snt):
             if l["receivedQty"] >= l["orderedQty"] and l["id"] not in poline_done: poline_done[l["id"]] = (it, insp)
         gr["status"] = "DA_KIEM_TRA"; hist("gr", gr, "Chờ kiểm tra", "Đã kiểm tra", insp, it)
         done = all(x["receivedQty"] >= x["orderedQty"] for x in po["_lines"])
-        new = "HOAN_TAT" if done else "NHAN_MOT_PHAN"
+        new = "HOAN_TAT" if done else ("NHAN_MOT_PHAN" if any(x["receivedQty"] > 0 for x in po["_lines"]) else po["status"])
         if new != po["status"]:
             L = {"DA_GUI_NCC": "Đã gửi NCC", "NHAN_MOT_PHAN": "Nhận một phần", "HOAN_TAT": "Hoàn tất"}
             hist("po", po, L[po["status"]], L[new], insp, it, f"Kiểm tra phiếu nhận hàng")
@@ -447,5 +484,12 @@ cov = {"PR_NHAP": cnt("PurchaseRequest").get("NHAP", 0), "PR_DA_GUI": cnt("Purch
        "DX_CHO": cnt("PurchaseProposal").get("CHO_PHE_DUYET", 0), "DX_CAN": cnt("PurchaseProposal").get("CAN_DIEU_CHINH", 0), "DX_DUOC": cnt("PurchaseProposal").get("DUOC_PHE_DUYET", 0),
        "PO_TAO": cnt("PurchaseOrder").get("DA_TAO", 0), "PO_PHAN": cnt("PurchaseOrder").get("NHAN_MOT_PHAN", 0), "GR_CHO": cnt("GoodsReceipt").get("CHO_KIEM_TRA", 0),
        "GIAO_BU": pending_return, "RFQ": len(T["RFQ"]), "PO": len(T["PurchaseOrder"]),
-       "PR_TH": cnt("PurchaseRequest").get("DA_TONG_HOP", 0), "CAND": sum(1 for x in T["SupplierSelection"] if not any(pl["selectionId"] == x["id"] for pl in T["ProposalLine"]))}
+       "PR_TH": cnt("PurchaseRequest").get("DA_TONG_HOP", 0),
+       "DX_NHAP": cnt("PurchaseProposal").get("NHAP", 0),
+       "HUY_DX_NHAP": sum(1 for h in T["StatusHistory"] if h["_kind"] == "proposal" and h["fromStatus"] == "Nháp" and h["toStatus"] == "Đã hủy"),
+       "HUY_DX_CHO": sum(1 for h in T["StatusHistory"] if h["_kind"] == "proposal" and h["fromStatus"] == "Chờ phê duyệt" and h["toStatus"] == "Đã hủy"),
+       "HUY_DX_CAN": sum(1 for h in T["StatusHistory"] if h["_kind"] == "proposal" and h["fromStatus"] == "Cần điều chỉnh" and h["toStatus"] == "Đã hủy"),
+       "HUY_DX_DUOC": sum(1 for h in T["StatusHistory"] if h["_kind"] == "proposal" and h["fromStatus"] == "Được phê duyệt" and h["toStatus"] == "Đã hủy"),
+       "HUY_PO_GUI": sum(1 for h in T["StatusHistory"] if h["_kind"] == "po" and h["fromStatus"] == "Đã gửi NCC" and h["toStatus"] == "Đã hủy"),
+       "GR_ZERO": sum(1 for g in T["GoodsReceipt"] if g["status"] == "DA_KIEM_TRA" and all((l["acceptedQty"] or 0) == 0 for l in T["GRLine"] if l["grId"] == g["id"])), "CAND": sum(1 for x in T["SupplierSelection"] if not any(pl["selectionId"] == x["id"] for pl in T["ProposalLine"]))}
 print("COVERAGE", json.dumps(cov))
