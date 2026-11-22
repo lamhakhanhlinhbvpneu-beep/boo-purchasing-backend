@@ -446,6 +446,33 @@ for h in T["StatusHistory"]:
 for kind, table in TB.items():
     for r in T[table]: r["updatedAt"] = last.get((kind, r["id"]), r["createdAt"])
 
+# ---------------------------------------------------------------- đánh lại ID theo thứ tự thời gian
+# Mô phỏng chạy theo từng chuỗi PR nên ID sinh ra lộn xộn so với mã và thời gian. Đánh lại để ID tăng dần
+# cùng mã chứng từ / thời điểm (xem trên Supabase hoặc Excel theo ID sẽ đúng trình tự), cập nhật mọi khóa ngoại.
+REF = {"prId": "PurchaseRequest", "prLineId": "PRLine", "rfqId": "RFQ", "rfqLineId": "RFQLine", "rfqSupplierId": "RFQSupplier",
+       "quotationId": "Quotation", "quotationLineId": "QuotationLine", "selectionId": "SupplierSelection", "proposalId": "PurchaseProposal",
+       "proposalLineId": "ProposalLine", "poId": "PurchaseOrder", "poLineId": "POLine", "grId": "GoodsReceipt", "grLineId": "GRLine"}
+newid = {}
+def nid(col, v): return newid[REF[col]][v] if v is not None else None
+SORT = [
+    ("PurchaseRequest", lambda r: (r["code"],)), ("PRLine", lambda r: (nid("prId", r["prId"]), r["lineNo"])),
+    ("RFQ", lambda r: (r["code"],)), ("RFQLine", lambda r: (nid("rfqId", r["rfqId"]), r["lineNo"])), ("RFQSupplier", lambda r: (nid("rfqId", r["rfqId"]), r["id"])),
+    ("Quotation", lambda r: (r["code"],)), ("QuotationLine", lambda r: (nid("quotationId", r["quotationId"]), nid("rfqLineId", r["rfqLineId"]))),
+    ("SupplierSelection", lambda r: (r["selectedAt"], nid("rfqLineId", r["rfqLineId"]))),
+    ("PurchaseProposal", lambda r: (r["code"],)), ("ProposalLine", lambda r: (nid("proposalId", r["proposalId"]), r["id"])),
+    ("PurchaseOrder", lambda r: (r["code"],)), ("POLine", lambda r: (nid("poId", r["poId"]), nid("proposalLineId", r["proposalLineId"]))),
+    ("GoodsReceipt", lambda r: (r["code"],)), ("GRLine", lambda r: (nid("grId", r["grId"]), nid("poLineId", r["poLineId"]))),
+    ("RejectedItem", lambda r: (r["createdAt"], nid("grLineId", r["grLineId"]))), ("StatusHistory", lambda r: (r["changedAt"], r["id"])),
+]
+for table, key in SORT:
+    newid[table] = {r["id"]: i for i, r in enumerate(sorted(T[table], key=key), 1)}
+for table, _ in SORT:
+    for r in T[table]:
+        for col in REF:
+            if col in r and r[col] is not None: r[col] = newid[REF[col]][r[col]]
+        r["id"] = newid[table][r["id"]]
+    T[table].sort(key=lambda r: r["id"])
+
 # ---------------------------------------------------------------- xuất JSON
 ORDER = ["Department", "User", "Unit", "Item", "Warehouse", "Supplier", "PurchaseRequest", "PRLine", "RFQ", "RFQLine", "RFQSupplier", "Quotation",
          "QuotationLine", "SupplierSelection", "PurchaseProposal", "ProposalLine", "PurchaseOrder", "POLine", "GoodsReceipt", "GRLine", "RejectedItem", "StatusHistory"]
