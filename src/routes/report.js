@@ -31,7 +31,9 @@ router.get("/dashboard", requireAuth(), wrap(async (req, res) => {
     cards = [["PR nháp", await c("NHAP"), "/pr"], ["PR đã gửi", await c("DA_GUI"), "/pr"], ["PR đang xử lý mua hàng", await c("DANG_XU_LY"), "/pr"], ["PR đã hoàn tất", await c("DA_HOAN_TAT"), "/pr"]];
     recent = uniq((await hist({ pr: { departmentId: u.departmentId } }, 20)).map(toRow));
   } else if (u.role === ROLE.MUA) {
-    const rfqs = await prisma.rFQ.findMany({ where: { status: "DA_GUI" }, include: { suppliers: { include: { quotation: true } } } });
+    // Chỉ tính RFQ còn hạn phản hồi và còn NCC chưa gửi báo giá (RFQ quá hạn không còn "chờ")
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const rfqs = await prisma.rFQ.findMany({ where: { status: "DA_GUI", responseDeadline: { gte: today } }, include: { suppliers: { include: { quotation: true } } } });
     cards = [
       ["PR chờ tổng hợp", await prisma.purchaseRequest.count({ where: { status: "DA_GUI" } }), "/consolidate"],
       ["RFQ chờ báo giá", rfqs.filter((r) => r.suppliers.some((s) => !s.quotation)).length, "/rfq"],
