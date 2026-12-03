@@ -117,15 +117,17 @@ router.put("/rfqs/:code", MUA, wrap(async (req, res) => {
 }));
 
 router.post("/rfqs/:code/cancel", MUA, wrap(async (req, res) => {
-  const r = await prisma.rFQ.findUnique({ where: { code: req.params.code }, include: { lines: { include: { selection: { include: { proposalLines: { include: { proposal: true } } } } } } } });
+  const r = await prisma.rFQ.findUnique({ where: { code: req.params.code } });
   if (!r) throw notFound();
   if (r.status === "DA_HUY") throw bad("Yêu cầu báo giá này đã được hủy");
-  const used = r.lines.some((l) => l.selection?.proposalLines.some((p) => p.proposal.status !== "DA_HUY"));
-  if (used) throw bad("Đã có đề xuất mua hàng lập từ yêu cầu báo giá này nên không hủy được");
   const reason = String(req.body?.reason || "").trim();
   if (!reason) throw bad("Vui lòng nhập lý do hủy yêu cầu báo giá");
   await prisma.$transaction(async (tx) => {
-    await tx.rFQ.update({ where: { id: r.id }, data: { status: "DA_HUY" } });
+    // RFQ Nháp được hủy; RFQ Đã gửi chỉ hủy được khi chưa ghi nhận báo giá nào (UC-06, A2–A3)
+    const quotes = await tx.quotation.count({ where: { rfqSupplier: { rfqId: r.id } } });
+    if (quotes > 0) throw bad("Yêu cầu báo giá đã có báo giá được ghi nhận nên không hủy được");
+    const n = await tx.rFQ.updateMany({ where: { id: r.id, status: r.status }, data: { status: "DA_HUY" } });
+    if (!n.count) throw bad("Yêu cầu báo giá vừa được cập nhật, vui lòng tải lại trang");
     await history(tx, { rfqId: r.id }, label("RFQStatus", r.status), "Đã hủy", req.user.id, reason);
   });
   res.json({ ok: true });
